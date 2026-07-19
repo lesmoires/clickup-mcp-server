@@ -435,7 +435,7 @@ export class EnhancedCustomFieldsClient {
   async updateCustomField(fieldId: string, params: UpdateCustomFieldParams): Promise<CustomField> {
     try {
       const url = `https://api.clickup.com/api/v2/field/${fieldId}`;
-      const response = await this.http.put(url, params);
+      const response = await this.http.patch(url, params);
       return response.data;
     } catch (error) {
       console.error('Error updating custom field:', error instanceof Error ? error.message : error);
@@ -447,13 +447,14 @@ export class EnhancedCustomFieldsClient {
    * Delete a custom field
    */
   async deleteCustomField(fieldId: string): Promise<void> {
-    try {
-      const url = `https://api.clickup.com/api/v2/field/${fieldId}`;
-      await this.http.delete(url);
-    } catch (error) {
-      console.error('Error deleting custom field:', error instanceof Error ? error.message : error);
-      throw this.handleError(error, `Failed to delete custom field ${fieldId}`);
-    }
+    // ClickUp API v2 does NOT support deleting custom field definitions via any HTTP method.
+    // All of DELETE, PUT, POST, and PATCH return 405 Method Not Allowed on /field/{id}.
+    // Field definitions can only be removed via the ClickUp UI.
+    // Field VALUES can be removed via DELETE /task/{taskId}/field/{fieldId} (see removeCustomFieldValue).
+    throw new Error(
+      `Cannot delete custom field ${fieldId}: ClickUp API v2 does not support deleting field definitions. ` +
+      `Remove the field via the ClickUp UI, or use removeCustomFieldValue() to clear field values on individual tasks.`
+    );
   }
 
   // ========================================
