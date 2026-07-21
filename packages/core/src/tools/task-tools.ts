@@ -11,6 +11,22 @@ const clickUpClient = createClickUpClient();
 const tasksClient = createTasksClient(clickUpClient);
 const listsClient = createListsClient(clickUpClient);
 
+// Track B — format hint for custom_fields values. Reference this in tool descriptions
+// so the LLM knows the per-type value format before calling set_custom_field_value.
+const CUSTOM_FIELDS_FORMAT_HINT =
+  'Custom field values use a PER-FIELD FORMAT. Match the field.type from clickup_get_custom_fields:\n' +
+  '  - text/textarea/url/email/phone: a plain string\n' +
+  '  - number: a JSON number (not a string) — example: 42\n' +
+  '  - currency: a JSON number representing the amount (precision comes from field.type_config.precision)\n' +
+  '  - date: a Unix timestamp in MILLISECONDS (multiply seconds by 1000) — example: 1752537600000\n' +
+  '  - drop_down: the option ID as a string (NOT the option label/name) — example: "abc-123-def"\n' +
+  '  - labels: an ARRAY of label IDs as strings — example: ["label-id-1","label-id-2"]. Empty array clears the field.\n' +
+  '  - checkbox: a boolean — example: true\n' +
+  '  - rating: an integer 1-5 (or whatever field.type_config.max_rating is set to)\n' +
+  '  - progress: an integer 0-100 (percentage)\n' +
+  '  - task_relationship: an ARRAY of task IDs as strings — example: ["task-id-1","task-id-2"]\n' +
+  'Get field definitions and IDs from clickup_get_custom_fields before sending values.';
+
 export function setupTaskTools(server: McpServer): void {
   // Task tools
   server.tool(
@@ -92,7 +108,23 @@ export function setupTaskTools(server: McpServer): void {
       start_date: z.number().optional().describe('The start date of the task (Unix timestamp)'),
       start_date_time: z.boolean().optional().describe('Whether the start date includes a time'),
       notify_all: z.boolean().optional().describe('Whether to notify all assignees'),
-      parent: z.string().optional().describe('The ID of the parent task')
+      // Track A — parent accepts an actual parent task ID (becomes a subtask).
+      // "0" is rejected on create with a warning because newly created tasks have no parent to unlink.
+      parent: z
+        .string()
+        .optional()
+        .describe(
+          'Optional parent task ID to make this task a subtask. Omit to create a top-level task. NOTE: the string "0" is NOT supported on create (no parent to unlink) — use update_task with parent="0" to unlink an existing parent.'
+        ),
+      custom_fields: z
+        .array(
+          z.object({
+            id: z.string().describe('The ID of the custom field'),
+            value: z.any().describe('The value to set'),
+          })
+        )
+        .optional()
+        .describe(CUSTOM_FIELDS_FORMAT_HINT)
     },
     async ({ list_id, ...taskParams }) => {
       try {
@@ -144,7 +176,24 @@ export function setupTaskTools(server: McpServer): void {
         .describe('The new time estimate for the task (in milliseconds)'),
       start_date: z.number().optional().describe('The new start date of the task (Unix timestamp)'),
       start_date_time: z.boolean().optional().describe('Whether the start date includes a time'),
-      notify_all: z.boolean().optional().describe('Whether to notify all assignees')
+      notify_all: z.boolean().optional().describe('Whether to notify all assignees'),
+      // Track A — parent field. "0" is ClickUp's documented sentinel to UNLINK the parent.
+      // Omitting it leaves parent linkage unchanged.
+      parent: z
+        .string()
+        .optional()
+        .describe(
+          'Update the parent linkage. Accepts three valid inputs: (1) an actual parent task ID to re-parent this task under it, (2) the string "0" to REMOVE the existing parent linkage (ClickUp sentinel for "no parent"), (3) omitted to leave parent linkage unchanged. Required update format example: parent="0" unlinks the task.'
+        ),
+      custom_fields: z
+        .array(
+          z.object({
+            id: z.string().describe('The ID of the custom field'),
+            value: z.any().describe('The value to set'),
+          })
+        )
+        .optional()
+        .describe(CUSTOM_FIELDS_FORMAT_HINT)
     },
     async ({ task_id, ...taskParams }) => {
       try {
