@@ -2,7 +2,21 @@ import { z } from 'zod';
 
 /**
  * Schema for individual task creation in bulk operations
+ *
+ * `parent` accepts three valid inputs:
+ *   - Omitted: no parent linkage set (creates a top-level task)
+ *   - `"<id>"`: an actual parent task ID to link this task under (becomes a subtask)
+ *   - `"0"`:   explicit sentinel meaning "no parent" — ClickUp's documented way to
+ *              REMOVE an existing parent linkage when updating. Allowing this here
+ *              mirrors MKT-01 and lets bulk operations unlink parents.
  */
+export const ParentFieldSchema = z
+  .string()
+  .optional()
+  .describe(
+    'Optional parent task ID. Accepts: (1) an actual parent task ID to link this task as a subtask, (2) the string "0" to explicitly unlink from any current parent (ClickUp sentinel for "no parent"), (3) omitted to leave linkage unchanged. NOTE: "0" only applies to update_task — bulk_create will ignore "0" with a warning.'
+  );
+
 export const BulkCreateTaskItemSchema = z.object({
   name: z.string().min(1).describe('The name of the task'),
   description: z
@@ -23,7 +37,7 @@ export const BulkCreateTaskItemSchema = z.object({
   start_date: z.number().optional().describe('The start date of the task (Unix timestamp)'),
   start_date_time: z.boolean().optional().describe('Whether the start date includes a time'),
   notify_all: z.boolean().optional().describe('Whether to notify all assignees'),
-  parent: z.string().optional().describe('The ID of the parent task'),
+  parent: ParentFieldSchema,
   links_to: z.string().optional().describe('The ID of the task to link to'),
   check_required_custom_fields: z
     .boolean()
@@ -42,6 +56,8 @@ export const BulkCreateTaskItemSchema = z.object({
 
 /**
  * Schema for individual task update in bulk operations
+ *
+ * Now accepts `parent` so bulk updates can re-parent, clear parent, or leave it alone.
  */
 export const BulkUpdateTaskItemSchema = z.object({
   task_id: z.string().min(1).describe('The ID of the task to update'),
@@ -66,6 +82,7 @@ export const BulkUpdateTaskItemSchema = z.object({
   start_date: z.number().optional().describe('The new start date of the task (Unix timestamp)'),
   start_date_time: z.boolean().optional().describe('Whether the start date includes a time'),
   notify_all: z.boolean().optional().describe('Whether to notify all assignees'),
+  parent: ParentFieldSchema,
 });
 
 /**
