@@ -8,6 +8,19 @@ import {
   BulkTasksTimeInStatusResponseSchema
 } from '../schemas/response-schemas.js';
 
+/**
+ * MKT-01: ClickUp's documented sentinel for "no parent" is the string "0".
+ * Translate that to `null` here so the API actually removes the parent linkage
+ * instead of returning a 400. Any other non-empty value is passed through as-is.
+ */
+const PARENT_UNLINK_SENTINEL = '0';
+
+function normalizeParent(parent: string | undefined): string | null | undefined {
+  if (parent === undefined) return undefined; // omitted -> leave unchanged
+  if (parent === PARENT_UNLINK_SENTINEL) return null; // "0" -> unlink
+  return parent; // actual ID -> link
+}
+
 export interface Task {
   id: string;
   name: string;
@@ -73,6 +86,11 @@ export interface CreateTaskParams {
   start_date?: number;
   start_date_time?: boolean;
   notify_all?: boolean;
+  /**
+   * MKT-01: Accepts actual parent task ID, "0" to explicitly unlink (only honored on update),
+   * or omitted to leave unchanged. The "0" sentinel is rejected with a warning on create
+   * since you cannot unlink a parent from a task that is being newly created.
+   */
   parent?: string;
   links_to?: string;
   check_required_custom_fields?: boolean;
@@ -97,6 +115,10 @@ export interface UpdateTaskParams {
   start_date?: number;
   start_date_time?: boolean;
   notify_all?: boolean;
+  /**
+   * MKT-01: Accepts actual parent task ID, "0" to explicitly unlink,
+   * or omitted to leave unchanged. On update, "0" removes the existing parent linkage.
+   */
   parent?: string;
   custom_fields?: Array<{
     id: string;
@@ -171,7 +193,7 @@ export class TasksClient {
    */
   async createTask(listId: string, params: CreateTaskParams): Promise<Task> {
     // Process description for markdown support
-    const processedParams = { ...params };
+    const processedParams = { ...params } as CreateTaskParams & Record<string, unknown>;
 
     // Handle description field - check if it contains markdown
     if (params.description) {
@@ -188,6 +210,15 @@ export class TasksClient {
       }
 
       // Note: ClickUp API doesn't accept text_content on create, it generates it
+    }
+
+    // MKT-01: "0" is the unlink sentinel — meaningless on create. Drop it with a warning.
+    if (params.parent === PARENT_UNLINK_SENTINEL) {
+      console.warn(
+        '[clickup-mcp-server] create_task received parent="0" (unlink sentinel). ' +
+          'Ignored because newly created tasks have no parent to unlink.'
+      );
+      delete (processedParams as Record<string, unknown>).parent;
     }
 
     const result = await this.client.post(`/list/${listId}/task`, processedParams);
@@ -219,6 +250,17 @@ export class TasksClient {
       }
 
       // Note: ClickUp API doesn't accept text_content on update, it generates it
+    }
+
+    // MKT-01: translate the "0" sentinel to null so ClickUp removes the parent.
+    if (params.parent !== undefined) {
+      const normalized = normalizeParent(params.parent);
+      if (normalized === null) {
+        console.log(
+          `[clickup-mcp-server] update_task ${taskId}: parent="0" -> null (unlinking)`
+        );
+      }
+      processedParams.parent = normalized;
     }
 
     // ClickUp's Update Task endpoint takes assignees as a `{add, rem}` delta
@@ -338,7 +380,7 @@ export class TasksClient {
 
   /**
    * Get subtasks of a specific task
-   * @param taskId The ID of the task to get subtasks for
+   * @param taskId The ID of the task to get subtasks from
    * @returns A list of subtasks
    */
   async getSubtasks(taskId: string): Promise<Task[]> {
